@@ -1,26 +1,24 @@
 {
-  "name": "web",
-  "version": "0.1.0",
+  "name": "muana-bitinda",
+  "version": "4.0.0",
   "private": true,
+  "description": "MUANA BITINDA — Plateforme professionnelle de gestion logistique (stock, réceptions, évacuations, livraisons, partenaires) sur Google Apps Script + Sheets, avec mode démo autonome.",
+  "main": "server.js",
+  "engines": {
+    "node": ">=18"
+  },
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start",
-    "lint": "eslint"
+    "dev": "node server.js",
+    "start": "node server.js",
+    "check": "node --check server.js && cp code.gs .code-check.js && node --check .code-check.js; rm -f .code-check.js"
   },
-  "dependencies": {
-    "next": "16.5.0",
-    "react": "19.3.1",
-    "react-dom": "19.3.1"
-  },
-  "devDependencies": {
-    "@tailwindcss/turbopack": "4.3.3",
-    "@types/node": "^20",
-    "@types/react": "^19",
-    "@types/react-dom": "^19",
-    "eslint": "^10",
-    "eslint-config-next": "16.5.0",
-    "tailwindcss": "4.3.3",
-    "typescript": "^5"
-  }
+  "keywords": [
+    "logistique",
+    "stock",
+    "inventaire",
+    "livraison",
+    "google-apps-script",
+    "google-sheets",
+    "congo"
+  ]
 }

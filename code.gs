@@ -24,11 +24,15 @@
 
 const MB = {
   APP_NAME: 'MUANA BITINDA',
-  VERSION: '3.0',
+  VERSION: '4.0.0',
 
   SESSION_HOURS: 6,
 
   DEFAULT_ADMIN_EMAIL: 'admin@muanabitinda.site',
+  /* Sécurité (v4) : en production, définissez la propriété de script
+     MB_ADMIN_PASSWORD (Paramètres du projet → Propriétés du script)
+     avec un mot de passe fort et unique. La valeur ci-dessous n'est
+     utilisée qu'en secours, lors de la toute première installation. */
   DEFAULT_ADMIN_PASSWORD: 'MBadmin@2026',
 
   SHEETS: {
@@ -192,6 +196,10 @@ function doGet(e) {
     .addMetaTag(
       'viewport',
       'width=device-width, initial-scale=1'
+    )
+    .addMetaTag(
+      'description',
+      'MUANA BITINDA — plateforme professionnelle de gestion logistique : stock, réceptions, évacuations, livraisons et reporting partenaires.'
     );
 }
 
@@ -467,7 +475,7 @@ function createDefaultAdmin_() {
     '',
 
     hashPassword_(
-      MB.DEFAULT_ADMIN_PASSWORD
+      getAdminPassword_()
     ),
 
     'ADMIN',
@@ -737,6 +745,10 @@ function rowToObject_(headers, row) {
 ===================================================== */
 
 function registerPartner(data) {
+  return withLock_(function () { return registerPartnerImpl_(data); });
+}
+
+function registerPartnerImpl_(data) {
 
   setupSystem();
 
@@ -787,6 +799,11 @@ function registerPartner(data) {
   if (!password || password.length < 6)
     throw new Error(
       'Le mot de passe doit contenir au moins 6 caractères.'
+    );
+
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+    throw new Error(
+      'L’adresse email semble invalide.'
     );
 
 
@@ -1079,6 +1096,14 @@ function changePassword(
   oldPassword,
   newPassword
 ) {
+  return withLock_(function () { return changePasswordImpl_(token, oldPassword, newPassword); });
+}
+
+function changePasswordImpl_(
+  token,
+  oldPassword,
+  newPassword
+) {
 
   const session =
     getSession_(token);
@@ -1250,6 +1275,14 @@ function adminGetPartners(token) {
 ===================================================== */
 
 function adminUpdatePartnerStatus(
+  token,
+  partnerCode,
+  status
+) {
+  return withLock_(function () { return adminUpdatePartnerStatusImpl_(token, partnerCode, status); });
+}
+
+function adminUpdatePartnerStatusImpl_(
   token,
   partnerCode,
   status
@@ -2113,6 +2146,13 @@ function addProduct(
   token,
   product
 ) {
+  return withLock_(function () { return addProductImpl_(token, product); });
+}
+
+function addProductImpl_(
+  token,
+  product
+) {
 
   const session =
     getSession_(token);
@@ -2243,6 +2283,13 @@ function addProduct(
 ===================================================== */
 
 function addReception(
+  token,
+  data
+) {
+  return withLock_(function () { return addReceptionImpl_(token, data); });
+}
+
+function addReceptionImpl_(
   token,
   data
 ) {
@@ -2471,6 +2518,13 @@ function addMovement_(data) {
 ===================================================== */
 
 function addEvacuation(
+  token,
+  data
+) {
+  return withLock_(function () { return addEvacuationImpl_(token, data); });
+}
+
+function addEvacuationImpl_(
   token,
   data
 ) {
@@ -2718,6 +2772,9 @@ function getAdminDashboard_() {
       pendingPartners:
         pendingPartners,
 
+      suspendedPartners:
+        Math.max(0, partners.length - activePartners - pendingPartners),
+
       products:
         products.length,
 
@@ -2727,8 +2784,19 @@ function getAdminDashboard_() {
       deliveries:
         deliveries.length,
 
+      receptions:
+        getRows_(MB.SHEETS.RECEIPTS).length,
+
+      evacuations:
+        getRows_(MB.SHEETS.EVACUATIONS).length,
+
       totalStock:
-        totalStock
+        totalStock,
+
+      stockValue:
+        products.reduce(function (sum, row) {
+          return sum + calculateStock_(row[2], row[0]) * Number(row[3] || 0);
+        }, 0)
 
     }
 
@@ -2785,6 +2853,9 @@ function adminGetProducts(
       threshold:
         Number(data[i][5] || 0),
 
+      alertThreshold:
+        Number(data[i][5] || 0),
+
       stock:
         calculateStock_(
           data[i][2],
@@ -2808,6 +2879,13 @@ function adminGetProducts(
 ===================================================== */
 
 function addDelivery(
+  token,
+  data
+) {
+  return withLock_(function () { return addDeliveryImpl_(token, data); });
+}
+
+function addDeliveryImpl_(
   token,
   data
 ) {
@@ -2985,6 +3063,201 @@ function addDelivery(
     message:
       'Livraison enregistrée avec succès.'
 
+  };
+}
+
+
+/* =====================================================
+   v4.0 — VERROU ANTI-DOUBLONS (écritures concurrentes)
+   Évite les doublons de codes / écritures simultanées
+   lorsque plusieurs partenaires utilisent la plateforme
+   en même temps.
+===================================================== */
+
+function withLock_(fn) {
+
+  const lock = LockService.getScriptLock();
+
+  lock.waitLock(30000);
+
+  try {
+    return fn();
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+
+/* =====================================================
+   v4.0 — MOT DE PASSE ADMINISTRATEUR
+   Priorité à la propriété de script MB_ADMIN_PASSWORD.
+===================================================== */
+
+function getAdminPassword_() {
+
+  let fromProps = '';
+
+  try {
+    fromProps =
+      PropertiesService
+        .getScriptProperties()
+        .getProperty('MB_ADMIN_PASSWORD') || '';
+  } catch (error) {
+    fromProps = '';
+  }
+
+  if (fromProps) return fromProps;
+
+  Logger.log(
+    'SECURITE : définissez la propriété de script MB_ADMIN_PASSWORD ' +
+    'avec un mot de passe fort. Le mot de passe par défaut du code ' +
+    'est utilisé en secours pour l\'installation uniquement.'
+  );
+
+  return MB.DEFAULT_ADMIN_PASSWORD;
+}
+
+
+/* =====================================================
+   v4.0 — MISE À JOUR DU STATUT D'UNE LIVRAISON
+   Permet de faire avancer une livraison :
+   EN ATTENTE -> EN COURS -> LIVRÉE (ou ANNULÉE).
+   Le mouvement de sortie de stock est créé à la
+   création de la livraison (comportement inchangé).
+===================================================== */
+
+function updateDeliveryStatus(token, deliveryId, status) {
+
+  return withLock_(function () {
+    return updateDeliveryStatusImpl_(token, deliveryId, status);
+  });
+}
+
+function updateDeliveryStatusImpl_(token, deliveryId, status) {
+
+  const session = getSession_(token);
+
+  const normalize = String(status || '')
+    .trim()
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
+  const mapping = {
+    'EN ATTENTE': 'EN ATTENTE',
+    'EN COURS': 'EN COURS',
+    'LIVREE': 'LIVRÉE',
+    'ANNULEE': 'ANNULÉE'
+  };
+
+  const newStatus = mapping[normalize];
+
+  if (!newStatus) {
+    throw new Error(
+      'Statut de livraison invalide. Valeurs acceptées : ' +
+      'EN ATTENTE, EN COURS, LIVRÉE, ANNULÉE.'
+    );
+  }
+
+  const sheet = getSheet_(MB.SHEETS.DELIVERIES);
+
+  if (!sheet) {
+    throw new Error('Onglet LIVRAISONS introuvable.');
+  }
+
+  const data = sheet.getDataRange().getValues();
+
+  for (let i = 1; i < data.length; i++) {
+
+    if (String(data[i][0]) !== String(deliveryId)) {
+      continue;
+    }
+
+    const isAdmin =
+      String(session.role).toUpperCase() === 'ADMIN';
+
+    if (!isAdmin && String(data[i][2]) !== String(session.partnerCode)) {
+      throw new Error('Accès refusé à cette livraison.');
+    }
+
+    sheet.getRange(i + 1, 13).setValue(newStatus);
+
+    return {
+      success: true,
+      message: 'Statut de la livraison mis à jour : ' + newStatus,
+      delivery: {
+        id: data[i][0],
+        date: formatDate_(data[i][1]),
+        partnerCode: data[i][2],
+        productCode: data[i][3],
+        order: data[i][4],
+        quantity: Number(data[i][5] || 0),
+        client: data[i][6],
+        phone: data[i][7],
+        address: data[i][8],
+        productAmount: Number(data[i][9] || 0),
+        deliveryFee: Number(data[i][10] || 0),
+        driver: data[i][11],
+        status: newStatus,
+        reference: data[i][13],
+        comment: data[i][14]
+      }
+    };
+  }
+
+  throw new Error('Livraison introuvable.');
+}
+
+
+/* =====================================================
+   v4.0 — VUE ADMINISTRATEUR CONSOLIDÉE
+   Un seul appel pour la page Statistiques :
+   partenaires + produits + indicateurs globaux.
+===================================================== */
+
+function getAdminOverview(token) {
+
+  requireAdmin_(token);
+
+  const partners = adminGetPartners(token);
+  const products = adminGetProducts(token);
+
+  let activePartners = 0;
+  let pendingPartners = 0;
+  let suspendedPartners = 0;
+
+  partners.forEach(function (partner) {
+    const status = String(partner.status || '').toUpperCase();
+    if (status === 'ACTIF') activePartners++;
+    else if (status === 'EN ATTENTE') pendingPartners++;
+    else if (status === 'SUSPENDU') suspendedPartners++;
+  });
+
+  let totalStock = 0;
+  let stockValue = 0;
+
+  products.forEach(function (product) {
+    totalStock += Number(product.stock || 0);
+    stockValue += Number(product.stock || 0) * Number(product.price || 0);
+  });
+
+  return {
+    success: true,
+    stats: {
+      partners: partners.length,
+      activePartners: activePartners,
+      pendingPartners: pendingPartners,
+      suspendedPartners: suspendedPartners,
+      products: products.length,
+      movements: getRows_(MB.SHEETS.MOVEMENTS).length,
+      deliveries: getRows_(MB.SHEETS.DELIVERIES).length,
+      receptions: getRows_(MB.SHEETS.RECEIPTS).length,
+      evacuations: getRows_(MB.SHEETS.EVACUATIONS).length,
+      totalStock: totalStock,
+      stockValue: stockValue
+    },
+    partners: partners,
+    products: products
   };
 }
 
